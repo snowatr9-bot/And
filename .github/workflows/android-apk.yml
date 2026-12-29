@@ -50,7 +50,7 @@ jobs:
           p = Path("mobile/app/build.gradle")
           s = p.read_text()
           replacements = {
-              'install "numpy"': 'install "numpy==1.24.4"',
+              'install "numpy"': 'install "numpy==1.23.3"',
               'install "scipy"': 'install "scipy==1.8.1"',
               'install "pillow"': 'install "pillow==11.0.0"',
               'install "reportlab"': 'install "reportlab==4.4.5"',
