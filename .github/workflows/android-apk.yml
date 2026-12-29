@@ -1,0 +1,99 @@
+name: Build Al-Rafidain Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'alrafidain-android-completed.zip'
+      - '.github/workflows/android-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract Android project
+        run: |
+          unzip -q alrafidain-android-completed.zip
+          test -d alrafidain-essentials/mobile
+          echo "PROJECT_DIR=$GITHUB_WORKSPACE/alrafidain-essentials" >> "$GITHUB_ENV"
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Validate and stage Android runtime
+        working-directory: alrafidain-essentials
+        run: |
+          python -m compileall -q snowfx mobile/app/src/main/python
+          python mobile/stage.py
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          p = Path('mobile/app/src/main/assets/app.zip')
+          assert p.is_file() and p.stat().st_size > 100_000
+          with ZipFile(p) as z:
+              assert z.testzip() is None
+              names = set(z.namelist())
+              for required in ('snowfx/api/app.py', 'web/index.html', 'migrations/001_initial.sql'):
+                  assert required in names, required
+          print('Runtime archive validated:', p.stat().st_size, 'bytes')
+          PY
+
+      - name: Build debug APK
+        working-directory: alrafidain-essentials/mobile
+        run: gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: al-rafidain-android-debug
+          path: alrafidain-essentials/mobile/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install and smoke-test on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          ram-size: 4096M
+          disk-size: 8192M
+          script: |
+            cd alrafidain-essentials
+            bash mobile/emulator_test.sh
+
+      - name: Upload emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: al-rafidain-android-emulator-log
+          path: |
+            alrafidain-essentials/mobile/probe.txt
+            alrafidain-essentials/mobile/logcat.txt
+          if-no-files-found: warn
+          retention-days: 14
