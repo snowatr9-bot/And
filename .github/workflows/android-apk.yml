@@ -6,6 +6,7 @@ on:
     paths:
       - 'alrafidain-android-completed.zip'
       - '.github/workflows/android-apk.yml'
+      - '.github/scripts/android-emulator-test.sh'
 
 permissions:
   contents: read
@@ -22,6 +23,7 @@ jobs:
         run: |
           unzip -q alrafidain-android-completed.zip
           test -d alrafidain-essentials/mobile
+          test -f alrafidain-essentials/mobile/emulator_test.sh
           echo "PROJECT_DIR=$GITHUB_WORKSPACE/alrafidain-essentials" >> "$GITHUB_ENV"
 
       - name: Set up Java
@@ -39,6 +41,28 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+
+      - name: Pin compatible Android Python dependencies
+        working-directory: alrafidain-essentials
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("mobile/app/build.gradle")
+          s = p.read_text()
+          replacements = {
+              'install "numpy"': 'install "numpy==1.24.4"',
+              'install "scipy"': 'install "scipy==1.8.1"',
+              'install "pillow"': 'install "pillow==11.0.0"',
+              'install "reportlab"': 'install "reportlab==4.4.5"',
+          }
+          for old, new in replacements.items():
+              if old not in s and new not in s:
+                  raise SystemExit(f"Expected dependency declaration not found: {old}")
+              s = s.replace(old, new)
+          p.write_text(s)
+          print("Pinned NumPy/SciPy and Pillow/ReportLab to compatible versions.")
+          print(p.read_text())
+          PY
 
       - name: Validate and stage Android runtime
         working-directory: alrafidain-essentials
@@ -72,7 +96,7 @@ jobs:
 
       - name: Enable KVM
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=0666"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
@@ -83,9 +107,7 @@ jobs:
           arch: x86_64
           ram-size: 4096M
           disk-size: 8192M
-          script: |
-            cd alrafidain-essentials
-            bash mobile/emulator_test.sh
+          script: bash "$GITHUB_WORKSPACE/.github/scripts/android-emulator-test.sh"
 
       - name: Upload emulator diagnostics
         if: always()
