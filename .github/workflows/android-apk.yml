@@ -60,7 +60,32 @@ jobs:
                   raise SystemExit(f"Expected dependency declaration not found: {old}")
               s = s.replace(old, new)
           p.write_text(s)
-          print("Pinned NumPy/SciPy and Pillow/ReportLab to compatible versions.")
+
+          # The Chaquopy scikit-image 0.18.3 Android wheel uses the legacy
+          # British-spelling GLCM API. Keep compatibility with newer desktop builds.
+          engine = Path("snowfx/engines/pixel_stats.py")
+          e = engine.read_text()
+          old_import = "from skimage.feature import graycomatrix, graycoprops"
+          new_import = """try:
+              from skimage.feature import graycomatrix, graycoprops
+          except ImportError:
+              from skimage.feature import greycomatrix as graycomatrix, greycoprops as graycoprops"""
+          if old_import in e:
+              e = e.replace(old_import, new_import)
+          elif new_import not in e:
+              raise SystemExit("Expected GLCM import not found in pixel_stats.py")
+          engine.write_text(e)
+
+          # Stop the emulator smoke test as soon as startup reports a failure,
+          # rather than waiting through all 90 polling intervals.
+          test_script = Path("mobile/emulator_test.sh")
+          t = test_script.read_text()
+          t = t.replace(
+              "if grep -q 'PROBE.*DONE' mobile/probe.txt; then break; fi",
+              "if grep -Eq 'PROBE.*(DONE|SERVER FAILED)|STARTUP FAILED' mobile/probe.txt; then break; fi"
+          )
+          test_script.write_text(t)
+          print("Pinned Android dependencies and applied scikit-image GLCM compatibility.")
           print(p.read_text())
           PY
 
